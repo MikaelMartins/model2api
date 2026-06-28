@@ -1,104 +1,64 @@
-"""
-Schema inference module for AutoRESTify.
+from __future__ import annotations
 
-Responsible for generating a unified schema from
-a list of JSON-like documents.
-"""
-
-from typing import Any, Dict, List
 from collections import defaultdict
+from typing import Any
 
-from .engine import Engine
+
+def _detect_type(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "float"
+    if isinstance(value, dict):
+        return "object"
+    if isinstance(value, list):
+        return "array"
+    return "string"
 
 
 class SchemaInferer:
-    """
-    Infer a consistent schema from a list of documents.
-    """
+    """Infers a unified column schema from a list of JSON documents."""
 
-    def __init__(self, engine: Engine | None = None) -> None:
-        self.engine = engine or Engine()
-
-    # ----------------------------------
-    # Public API
-    # ----------------------------------
-
-    def infer(self, documents: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """
-        Infer schema from list of documents.
-        """
-
+    def infer(self, documents: list[dict[str, Any]]) -> dict[str, Any]:
         if not documents:
             return {}
 
-        field_types: Dict[str, List[str]] = defaultdict(list)
+        field_types: dict[str, list[str]] = defaultdict(list)
 
         for doc in documents:
             if not isinstance(doc, dict):
                 continue
-
             for field, value in doc.items():
-                detected = self.engine.detect_type(value)
-                field_types[field].append(detected)
+                field_types[field].append(_detect_type(value))
 
-        return self._resolve_schema(field_types, documents)
+        return self._resolve(field_types, documents)
 
-    # ----------------------------------
-    # Private Methods
-    # ----------------------------------
-
-    def _resolve_schema(
+    def _resolve(
         self,
-        field_types: Dict[str, List[str]],
-        documents: List[Dict[str, Any]],
-    ) -> Dict[str, Any]:
-
-        schema: Dict[str, Any] = {}
+        field_types: dict[str, list[str]],
+        documents: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        schema: dict[str, Any] = {}
 
         for field, types in field_types.items():
-            unique_types = set(types)
-
-            # -------------------------
-            # Nested Object Handling
-            # -------------------------
-            if "object" in unique_types:
-                nested_docs = [
-                    doc.get(field)
-                    for doc in documents
-                    if isinstance(doc.get(field), dict)
-                ]
-                schema[field] = self.infer(nested_docs)
-                continue
-
-            # -------------------------
-            # Type Conflict Resolution
-            # -------------------------
-            schema[field] = self._merge_scalar_types(unique_types)
+            unique = set(types)
+            if "object" in unique:
+                nested = [doc[field] for doc in documents if isinstance(doc.get(field), dict)]
+                schema[field] = self.infer(nested)
+            else:
+                schema[field] = self._merge(unique)
 
         return schema
 
-    # ----------------------------------
-    # Type Merging Logic
-    # ----------------------------------
-
-    def _merge_scalar_types(self, types: set[str]) -> str:
-        """
-        Resolve scalar type conflicts.
-        """
-
-        # Only one type
+    def _merge(self, types: set[str]) -> str:
         if len(types) == 1:
             return next(iter(types))
-
-        numeric_types = {"integer", "float"}
-
-        # Numeric promotion: integer + float → float
-        if types.issubset(numeric_types):
+        if types.issubset({"integer", "float"}):
             return "float"
-
-        # Boolean mixed with integer (common JSON ambiguity)
         if types == {"boolean", "integer"}:
             return "integer"
-
-        # Everything else → fallback to string
         return "string"

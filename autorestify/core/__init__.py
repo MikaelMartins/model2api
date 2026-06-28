@@ -1,18 +1,17 @@
-"""
-Core layer for AutoRESTify.
-
-Contains:
-- Engine
-- Schema inference
-- Security components
-"""
-
-from .engine import Engine
 from .schema_inference import SchemaInferer
-from .security import AuthProvider
+from .security import AuthProvider, AccessPolicy, SecurityManager
+from .rbac import RBACUser, RBACPolicy, TokenAuthProvider
+from .tenant import TenantResolver, HeaderTenantResolver, SingleTenantResolver
 
 __all__ = [
-    "Engine",
     "SchemaInferer",
     "AuthProvider",
+    "AccessPolicy",
+    "SecurityManager",
+    "RBACUser",
+    "RBACPolicy",
+    "TokenAuthProvider",
+    "TenantResolver",
+    "HeaderTenantResolver",
+    "SingleTenantResolver",
 ]

@@ -1,31 +1,34 @@
-"""
-Application Factory for AutoRESTify.
+from __future__ import annotations
 
-This module is responsible for creating and configuring
-the FastAPI application instance.
-"""
+from typing import Optional
 
-from fastapi import FastAPI
+from starlette.applications import Starlette
+from starlette.exceptions import HTTPException
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
-from autorestify.api.router_factory import create_router
+from autorestify.core.security import SecurityManager
+from autorestify.core.tenant import TenantResolver
+from autorestify.storage.base import Database
+
+from .router_factory import create_router
 
 
-def create_app() -> FastAPI:
-    """
-    Create and configure the FastAPI application.
+async def _on_http_error(request: Request, exc: HTTPException) -> JSONResponse:
+    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
 
-    Returns:
-        FastAPI: Configured application instance.
-    """
 
-    app = FastAPI(
-        title="AutoRESTify",
-        description="Dynamic API generator from JSON models with automatic schema inference.",
-        version="1.0.2",
+def create_app(
+    security: Optional[SecurityManager] = None,
+    database: Optional[Database] = None,
+    tenant_resolver: Optional[TenantResolver] = None,
+) -> Starlette:
+    router = create_router(
+        security=security,
+        database=database,
+        tenant_resolver=tenant_resolver,
     )
-
-    # Include dynamic router
-    router = create_router()
-    app.include_router(router)
-
-    return app
+    return Starlette(
+        routes=router.routes,
+        exception_handlers={HTTPException: _on_http_error},
+    )

@@ -1,84 +1,59 @@
-"""
-Database base configuration for AutoRESTify.
+from __future__ import annotations
 
-Responsible for:
-- SQLAlchemy engine creation
-- Session management
-- Declarative Base
-- Proper SQLite in-memory handling for tests
-"""
+from typing import Any, Optional
 
-from typing import Generator
-from sqlalchemy import create_engine
-from sqlalchemy.orm import declarative_base, sessionmaker
-from sqlalchemy.engine import Engine
-from sqlalchemy.pool import StaticPool
+import aiosqlite
 
 
-Base = declarative_base()
+def _sqlite_path(url: str) -> str:
+    for prefix in ("sqlite+aiosqlite:///", "sqlite:///"):
+        if url.startswith(prefix):
+            rest = url[len(prefix):]
+            return rest or ":memory:"
+    return url  # raw path or :memory:
 
 
 class Database:
     """
-    Database configuration and session management.
+    Thin async wrapper around a single aiosqlite connection.
+
+    A single persistent connection is used throughout the lifetime of
+    the object — required for in-memory SQLite (each new connection
+    gets a fresh empty database).
     """
 
-    def __init__(
-        self,
-        database_url: str = "sqlite:///./autorestify.db",
-        echo: bool = False,
-    ) -> None:
-        """
-        Initialize database engine and session factory.
+    def __init__(self, database_url: str = "sqlite:///./autorestify.db") -> None:
+        self._path = _sqlite_path(database_url)
+        self._conn: Optional[aiosqlite.Connection] = None
 
-        Args:
-            database_url: Database connection string
-            echo: Enable SQLAlchemy query logging
-        """
+    async def _get(self) -> aiosqlite.Connection:
+        if self._conn is None:
+            self._conn = await aiosqlite.connect(self._path)
+        return self._conn
 
-        # Special handling for SQLite in-memory databases
-        if database_url.startswith("sqlite") and ":memory:" in database_url:
-            self.engine: Engine = create_engine(
-                database_url,
-                echo=echo,
-                connect_args={"check_same_thread": False},
-                poolclass=StaticPool,
-                future=True,
-            )
-        else:
-            self.engine: Engine = create_engine(
-                database_url,
-                echo=echo,
-                future=True,
-            )
+    async def execute(self, sql: str, params: tuple = ()) -> aiosqlite.Cursor:
+        return await (await self._get()).execute(sql, params)
 
-        self.SessionLocal = sessionmaker(
-            bind=self.engine,
-            expire_on_commit=False,
-        )
+    async def commit(self) -> None:
+        await (await self._get()).commit()
 
-    # ----------------------------------
-    # Public Methods
-    # ----------------------------------
+    async def scalar(self, sql: str, params: tuple = ()) -> Any:
+        conn = await self._get()
+        async with conn.execute(sql, params) as cur:
+            row = await cur.fetchone()
+            return row[0] if row else None
 
-    def create_all(self) -> None:
-        """
-        Create all registered tables.
-        """
-        Base.metadata.create_all(self.engine)
+    async def fetchone(self, sql: str, params: tuple = ()) -> Optional[dict[str, Any]]:
+        conn = await self._get()
+        async with conn.execute(sql, params) as cur:
+            row = await cur.fetchone()
+            if row is None:
+                return None
+            cols = [d[0] for d in cur.description]
+            return dict(zip(cols, row))
 
-    def drop_all(self) -> None:
-        """
-        Drop all tables (useful for testing).
-        """
-        Base.metadata.drop_all(self.engine)
-
-    def get_session(self) -> Generator:
-        """
-        Provide a transactional session scope.
-        """
-        session = self.SessionLocal()
-        try:
-            yield session
-        finally:
-            session.close()
+    async def fetchall(self, sql: str, params: tuple = ()) -> list[dict[str, Any]]:
+        conn = await self._get()
+        async with conn.execute(sql, params) as cur:
+            cols = [d[0] for d in cur.description]
+            return [dict(zip(cols, row)) for row in await cur.fetchall()]
